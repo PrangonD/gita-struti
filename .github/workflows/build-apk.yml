@@ -10,37 +10,51 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: gita-stuti-auto-release
+  cancel-in-progress: false
+
 jobs:
-  build:
+  publish:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.7'
-
-      - name: Unzip project
-        run: unzip -q GitaStuti_Android_Project.zip -d project
-
-      - name: Build signed APK
-        working-directory: project
+      - name: Extract prepared signed APK
+        shell: bash
         run: |
-          CODE=$((GITHUB_RUN_NUMBER + 10))
-          gradle assembleRelease --no-daemon -PverCode=$CODE -PverName=1.$CODE
-          echo "CODE=$CODE" >> $GITHUB_ENV
-          cp app/build/outputs/apk/release/app-release.apk ../GitaStuti.apk
+          set -euo pipefail
+          unzip -p GitaStuti_Android_Project.zip release/GitaStuti.apk > GitaStuti.apk
+          echo 'd5b15f0298ecd9ad05b1d7792711c6dac0a8dede7ba55973c0b17449ebd98f6b  GitaStuti.apk' | sha256sum -c -
+          test -s GitaStuti.apk
 
-      - name: Publish release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ env.CODE }}
-          name: গীতা ও স্তুতি v${{ env.CODE }}
-          body: ${{ github.event.head_commit.message || 'নতুন আপডেট' }}
-          files: GitaStuti.apk
-          make_latest: true
+      - name: Verify package and original signing certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SIGNER="$(find "$SDK/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          test -x "$SIGNER"
+          AAPT="$(dirname "$SIGNER")/aapt"
+          "$SIGNER" verify --verbose --print-certs GitaStuti.apk | tee cert.txt
+          grep -F 'Signer #1 certificate SHA-256 digest: c09c73b64b34bb169e4e29b4a2f4634422d35cb632e25d7e380317b5bf475b33' cert.txt
+          "$AAPT" dump badging GitaStuti.apk > badging.txt
+          grep -F "package: name='com.gitastuti.app' versionCode='100' versionName='2.0.0'" badging.txt
+
+      - name: Publish v100 release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view v100 >/dev/null 2>&1; then
+            echo "Release v100 already exists. Existing publication will not be overwritten."
+            exit 1
+          fi
+          latest="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)" 
+          if [[ "$latest" =~ ^v([0-9]+)$ ]] && (( 10#${BASH_REMATCH[1]} >= 100 )); then
+            echo "A version at or above v100 already exists; refusing a downgrade."
+            exit 1
+          fi
+          gh release create v100 GitaStuti.apk --target "$GITHUB_SHA" --title "গীতা ও স্তুতি 2.0.0 — Eternal Light" --notes "নতুন ৬টি থিম, জপমালা, সাধনা, কথামৃত, অডিও, widgets, offline search ও encrypted backup।" --latest
