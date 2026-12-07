@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - 'GitaStuti_Android_Project.zip'
+      - '.github/workflows/build-apk.yml'
   workflow_dispatch:
 
 permissions:
@@ -37,9 +38,20 @@ jobs:
           test -x "$SIGNER"
           AAPT="$(dirname "$SIGNER")/aapt"
           "$SIGNER" verify --verbose --print-certs GitaStuti.apk | tee cert.txt
-          grep -F 'Signer #1 certificate SHA-256 digest: c09c73b64b34bb169e4e29b4a2f4634422d35cb632e25d7e380317b5bf475b33' cert.txt
+          EXPECTED_CERT='c09c73b64b34bb169e4e29b4a2f4634422d35cb632e25d7e380317b5bf475b33'
+          # Older and newer Android build-tools label their signer differently.
+          ACTUAL_CERT="$(awk '/certificate SHA-256 digest:/ {print tolower($NF)}' cert.txt | sort -u)"
+          if [[ "$ACTUAL_CERT" != "$EXPECTED_CERT" ]]; then
+            echo "::error::Unexpected APK signing certificate: $ACTUAL_CERT"
+            exit 1
+          fi
+          echo "Original signing certificate verified."
           "$AAPT" dump badging GitaStuti.apk > badging.txt
-          grep -F "package: name='com.gitastuti.app' versionCode='100' versionName='2.0.0'" badging.txt
+          PACKAGE_LINE="$(grep '^package:' badging.txt)"
+          [[ "$PACKAGE_LINE" == *"name='com.gitastuti.app'"* ]]
+          [[ "$PACKAGE_LINE" == *"versionCode='100'"* ]]
+          [[ "$PACKAGE_LINE" == *"versionName='2.0.0'"* ]]
+          echo "Package and version verified."
 
       - name: Publish v100 release
         shell: bash
